@@ -10,6 +10,7 @@ Android показывать экран телефона в формате 4:3. 
     python tablet_view.py on          включить 4:3
     python tablet_view.py off         вернуть как было
     python tablet_view.py status      что сейчас
+    python tablet_view.py wifi        подключить телефон по Wi-Fi (без кабеля), потом выбрать действие
     python tablet_view.py on --ratio 3:2     другой формат (3:2, 16:10, 4:3)
     python tablet_view.py on --connect 192.168.1.5:41234   по Wi-Fi, без кабеля
 Без параметров покажет меню.
@@ -210,13 +211,48 @@ def cmd_off(runner: Runner, adb: str, serial: str, out: Callable[[str], None]) -
     return 0
 
 
-def menu(out: Callable[[str], None], read: Callable[[str], str]) -> Optional[str]:
+def wifi_setup(runner: Runner, adb: str, out: Callable[[str], None], read: Callable[[str], str]) -> bool:
+    """Подключение по Wi-Fi без кабеля (Android 11+): сначала сопряжение по коду, потом подключение."""
+    out("Подключение по Wi-Fi. Телефон и ноутбук должны быть в одной Wi-Fi сети.")
+    out("На телефоне: Настройки → Для разработчиков → «Отладка по Wi-Fi» → включи,")
+    out("затем нажми «Подключить устройство с помощью кода сопряжения». Появятся адрес с портом и 6-значный код.")
+    pair_addr = read("Адрес для сопряжения (например 192.168.1.5:37123): ").strip()
+    pair_code = read("Код сопряжения (6 цифр): ").strip()
+    if not pair_addr or not pair_code:
+        out("Адрес и код нужны оба.")
+        return False
+    _, text = runner(adb, ["pair", pair_addr, pair_code])
+    if "successfully paired" not in text.lower():
+        out(f"Сопряжение не удалось: {text.strip() or 'нет ответа'}")
+        out("Проверь, что окно с кодом на телефоне ещё открыто (код живёт недолго), и повтори.")
+        return False
+    out("Сопряжено. Теперь закрой окно с кодом и на главном экране «Отладки по Wi-Fi» найди «IP-адрес и порт».")
+    out("Это другой порт, не тот, что для сопряжения.")
+    connect_addr = read("Адрес для подключения (например 192.168.1.5:41234): ").strip()
+    if not connect_addr:
+        out("Адрес нужен.")
+        return False
+    code, text = runner(adb, ["connect", connect_addr])
+    lowered = text.lower()
+    if code != 0 or "failed" in lowered or "cannot" in lowered or "unable" in lowered:
+        out(f"Подключиться не удалось: {text.strip() or 'нет ответа'}")
+        return False
+    out(text.strip())
+    return True
+
+
+def menu(out: Callable[[str], None], read: Callable[[str], str], with_wifi: bool = True) -> Optional[str]:
     out("Планшетный вид для PUBG Mobile")
     out("  1 — включить (4:3)")
     out("  2 — вернуть как было")
     out("  3 — показать, что сейчас")
-    choice = read("Выбери 1, 2 или 3: ").strip()
-    return {"1": "on", "2": "off", "3": "status"}.get(choice)
+    if with_wifi:
+        out("  4 — подключить телефон по Wi-Fi (если кабель не работает)")
+    choice = read("Выбери номер: ").strip()
+    actions = {"1": "on", "2": "off", "3": "status"}
+    if with_wifi:
+        actions["4"] = "wifi"
+    return actions.get(choice)
 
 
 def main(
@@ -226,7 +262,7 @@ def main(
     read: Callable[[str], str] = input,
 ) -> int:
     parser = argparse.ArgumentParser(description="Планшетный вид (формат экрана 4:3) для PUBG Mobile через adb.")
-    parser.add_argument("action", nargs="?", choices=["on", "off", "status"])
+    parser.add_argument("action", nargs="?", choices=["on", "off", "status", "wifi"])
     parser.add_argument("--ratio", default="4:3", help="формат: 4:3 (по умолчанию), 3:2, 16:10")
     parser.add_argument("--serial", help="номер устройства, если подключено несколько")
     parser.add_argument("--adb", help="путь к adb, если он не лежит рядом")
@@ -242,6 +278,14 @@ def main(
     if adb is None:
         out("Не нашёл программу adb.\n" + SETUP_HELP)
         return 1
+
+    if action == "wifi":
+        if not wifi_setup(runner, adb, out, read):
+            return 1
+        action = menu(out, read, with_wifi=False)
+        if action is None:
+            out("Ничего не выбрано.")
+            return 1
 
     if args.connect:
         code, text = runner(adb, ["connect", args.connect])

@@ -31,6 +31,10 @@ class FakeAdb:
 
     def __call__(self, adb, args):
         self.calls.append(args)
+        if args[:1] == ["pair"]:
+            return 0, ("Successfully paired to " + args[1] + " [guid=adb-x]\n") if args[2] == "123456" else "Failed: wrong code\n"
+        if args[:1] == ["connect"]:
+            return 0, "connected to " + args[1] + "\n"
         if args == ["devices"]:
             return 0, self.devices
         if args[:3] == ["-s", "ABC123", "shell"]:
@@ -255,3 +259,32 @@ def test_on_reports_when_firmware_ignores_the_size():
     code, text, _ = run(["on"], adb)
     assert code == 1
     assert "не принял" in text and "off" in text
+
+
+def test_wifi_menu_pairs_connects_then_runs_chosen_action():
+    code, text, adb = run([], reads=["4", "192.168.1.5:37123", "123456", "192.168.1.5:41234", "3"])
+    assert code == 0
+    assert ["pair", "192.168.1.5:37123", "123456"] in adb.calls
+    assert ["connect", "192.168.1.5:41234"] in adb.calls
+    assert adb.calls.index(["pair", "192.168.1.5:37123", "123456"]) < adb.calls.index(["connect", "192.168.1.5:41234"])
+    assert "Экран телефона: 1080x2400" in text  # после подключения выполнилось «3»
+
+
+def test_wifi_wrong_pairing_code_stops_with_explanation():
+    code, text, adb = run([], reads=["4", "192.168.1.5:37123", "000000"])
+    assert code == 1
+    assert "Сопряжение не удалось" in text
+    assert not any(c[:1] == ["connect"] for c in adb.calls)
+
+
+def test_wifi_needs_both_address_and_code():
+    code, text, adb = run([], reads=["4", "", ""])
+    assert code == 1 and "нужны оба" in text
+    assert not any(c[:1] == ["pair"] for c in adb.calls)
+
+
+def test_second_menu_after_wifi_has_no_wifi_item():
+    out = []
+    answers = iter(["4", "1.2.3.4:5", "123456", "1.2.3.4:6", "3"])
+    tv.main([], runner=FakeAdb(), out=out.append, read=lambda _p: next(answers))
+    assert sum("по Wi-Fi (если кабель не работает)" in line for line in out) == 1
