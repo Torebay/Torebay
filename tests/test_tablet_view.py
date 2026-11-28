@@ -27,6 +27,7 @@ class FakeAdb:
         self.wm = wm
         self.calls = []
         self.fail_set = False
+        self.ignore_set = False  # телефон отвечает «ок», но размер не запоминает
 
     def __call__(self, adb, args):
         self.calls.append(args)
@@ -37,7 +38,12 @@ class FakeAdb:
             if shell == ["wm", "size"]:
                 return 0, self.wm
             if shell[:2] == ["wm", "size"] and len(shell) == 3:
-                return (1, "denied") if self.fail_set else (0, "")
+                if self.fail_set:
+                    return 1, "denied"
+                if not self.ignore_set:
+                    physical = self.wm.splitlines()[0]
+                    self.wm = physical + "\n" + ("" if shell[2] == "reset" else f"Override size: {shell[2]}\n")
+                return 0, ""
         return 1, "unexpected"
 
 
@@ -232,3 +238,20 @@ def with_connect_adb(adb, fn):
             return fn(adb_path, args)
 
     return Wrapper()
+
+
+def test_on_verifies_that_phone_really_took_the_size():
+    code, text, adb = run(["on"])
+    assert code == 0
+    # после установки размер читается обратно
+    set_index = adb.calls.index(["-s", "ABC123", "shell", "wm", "size", "1080x1440"])
+    assert ["-s", "ABC123", "shell", "wm", "size"] in adb.calls[set_index + 1:]
+    assert "телефон принял размер 1080x1440" in text
+
+
+def test_on_reports_when_firmware_ignores_the_size():
+    adb = FakeAdb()
+    adb.ignore_set = True
+    code, text, _ = run(["on"], adb)
+    assert code == 1
+    assert "не принял" in text and "off" in text
