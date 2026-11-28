@@ -5,6 +5,19 @@ enum class Level { Ok, Warn, Bad }
 /** Одна строка диагностики: что проверили и что с этим делать. */
 data class Check(val title: String, val detail: String, val level: Level)
 
+enum class ConnectionType { None, Wifi, Cellular, Other }
+
+/** Состояние сети, от которого зависит задержка в игре. */
+data class NetworkFacts(
+    val type: ConnectionType,
+    /** Частота Wi-Fi в МГц (2412..2484 это 2,4 ГГц, 5170 и выше это 5 ГГц), null если не Wi-Fi. */
+    val wifiFrequencyMhz: Int?,
+    /** Уровень сигнала Wi-Fi в дБм (ближе к 0 лучше, например -50 отлично, -80 плохо). */
+    val wifiRssiDbm: Int?,
+    /** Включён VPN, через который идёт трафик самого приложения (то есть не наш туннель, он пускает только игру). */
+    val otherVpnActive: Boolean,
+)
+
 /**
  * Факты о телефоне, снятые приложением. Здесь только данные, без Android, чтобы правила
  * оценки можно было проверять тестами.
@@ -19,7 +32,7 @@ data class DeviceFacts(
     val charging: Boolean,
     val availRamMb: Long,
     val totalRamMb: Long,
-    val dndOn: Boolean,
+    val network: NetworkFacts,
     val gameInstalled: Boolean,
 )
 
@@ -41,7 +54,7 @@ object Readiness {
         add(powerSaveCheck(f))
         batteryCheck(f)?.let(::add)
         add(ramCheck(f))
-        add(dndCheck(f))
+        addAll(networkChecks(f.network))
     }
 
     fun verdict(checks: List<Check>): Verdict = when {
@@ -124,11 +137,60 @@ object Readiness {
         else -> Check("Свободно ${f.availRamMb} МБ из ${f.totalRamMb}", "Памяти хватает.", Level.Ok)
     }
 
-    private fun dndCheck(f: DeviceFacts) =
-        if (f.dndOn) Check("«Не беспокоить» включён", "Уведомления не будут сворачивать игру.", Level.Ok)
-        else Check(
-            "«Не беспокоить» выключен",
-            "Уведомление или звонок посреди боя может свернуть игру. Включи режим кнопкой ниже.",
-            Level.Warn,
-        )
+    /** Всё, что в твоей домашней сети и на телефоне добавляет задержку и потери пакетов. */
+    private fun networkChecks(n: NetworkFacts): List<Check> = buildList {
+        when (n.type) {
+            ConnectionType.None -> add(Check("Нет интернета", "Подключись к Wi-Fi или мобильной сети.", Level.Bad))
+            ConnectionType.Wifi -> add(wifiCheck(n))
+            ConnectionType.Cellular -> add(
+                Check(
+                    "Мобильный интернет",
+                    "Работает, но Wi-Fi 5 ГГц обычно даёт меньше скачков пинга. На мобильном не уходи в зоны со слабым сигналом.",
+                    Level.Ok,
+                ),
+            )
+            ConnectionType.Other -> Unit
+        }
+        if (n.otherVpnActive) {
+            add(
+                Check(
+                    "Включён VPN",
+                    "Любой VPN добавляет задержку. Если он не нужен для игры, выключи его на время матча.",
+                    Level.Warn,
+                ),
+            )
+        }
+    }
+
+    private fun wifiCheck(n: NetworkFacts): Check {
+        val f = n.wifiFrequencyMhz
+        val rssi = n.wifiRssiDbm
+        val band = when {
+            f == null -> null
+            f >= 5925 -> "6 ГГц"
+            f >= 4900 -> "5 ГГц"
+            f in 2400..2500 -> "2,4 ГГц"
+            else -> null
+        }
+        var level = Level.Ok
+        val problems = mutableListOf<String>()
+        if (band == "2,4 ГГц") {
+            level = Level.Warn
+            problems += "На 2,4 ГГц чаще бывают скачки пинга. Если роутер двухдиапазонный, подключись к сети 5 ГГц."
+        }
+        if (rssi != null) {
+            when {
+                rssi < -75 -> {
+                    level = Level.Bad
+                    problems += "Сигнал слабый ($rssi дБм): подойди ближе к роутеру, иначе будут потери пакетов."
+                }
+                rssi < -67 -> {
+                    level = maxOf(level, Level.Warn)
+                    problems += "Сигнал средний ($rssi дБм): ближе к роутеру пинг будет стабильнее."
+                }
+            }
+        }
+        val title = "Wi-Fi" + (band?.let { " $it" } ?: "") + (rssi?.let { ", сигнал $it дБм" } ?: "")
+        return Check(title, if (problems.isEmpty()) "Для игры подходит." else problems.joinToString(" "), level)
+    }
 }

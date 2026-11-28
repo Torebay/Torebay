@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -36,12 +37,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import app.pingboost.ui.AimScreen
 import app.pingboost.ui.GameScreen
 import app.pingboost.ui.HomeScreen
 import app.pingboost.ui.PingBoostTheme
@@ -74,6 +78,7 @@ private fun PingBoostApp(vm: BoosterViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val game by vm.game.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
@@ -121,15 +126,19 @@ private fun PingBoostApp(vm: BoosterViewModel) {
                 )
                 NavigationBarItem(
                     selected = tab == 1, onClick = { tab = 1 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = null) }, label = { Text("Пинг") },
+                    icon = { Icon(Icons.Default.AddCircle, contentDescription = null) }, label = { Text("Прицел") },
                 )
                 NavigationBarItem(
                     selected = tab == 2, onClick = { tab = 2 },
-                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) }, label = { Text("Серверы") },
+                    icon = { Icon(Icons.Default.Home, contentDescription = null) }, label = { Text("Пинг") },
                 )
                 NavigationBarItem(
                     selected = tab == 3, onClick = { tab = 3 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) }, label = { Text("Настройки") },
+                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) }, label = { Text("Серверы") },
+                )
+                NavigationBarItem(
+                    selected = tab == 4, onClick = { tab = 4 },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) }, label = { Text("Ещё") },
                 )
             }
         },
@@ -142,16 +151,23 @@ private fun PingBoostApp(vm: BoosterViewModel) {
                         val intent = vm.launchIntent()
                         if (intent != null) context.startActivity(intent) else vm.say("Не удалось запустить игру")
                     },
-                    onDnd = {
-                        if (!vm.toggleDnd()) {
+                    onCopy = {
+                        clipboard.setText(AnnotatedString(it))
+                        vm.say("Скопировано: $it")
+                    },
+                    onOpenDeveloper = {
+                        try {
                             context.startActivity(
-                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                             )
+                        } catch (_: Exception) {
+                            vm.say("Открой Настройки → О телефоне и 7 раз нажми «Номер сборки», потом появится «Для разработчиков»")
                         }
                     },
                 )
-                1 -> HomeScreen(ui, onToggle = onToggle, onAutoChange = vm::setAutoMode, onRefresh = vm::probeAll)
-                2 -> ServersScreen(
+                1 -> AimScreen()
+                2 -> HomeScreen(ui, onToggle = onToggle, onAutoChange = vm::setAutoMode, onRefresh = vm::probeAll)
+                3 -> ServersScreen(
                     ui,
                     onSelect = vm::selectServer,
                     onDelete = vm::deleteServer,

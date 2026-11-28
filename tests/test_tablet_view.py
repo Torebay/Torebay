@@ -10,6 +10,9 @@ tv = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(tv)
 
 
+REAL_FIND_ADB = tv.find_adb
+
+
 @pytest.fixture(autouse=True)
 def fake_adb_binary(monkeypatch):
     """Настоящего adb в тестах нет: делаем вид, что он найден."""
@@ -167,8 +170,65 @@ def test_missing_adb_explains_how_to_get_it(monkeypatch):
     assert "platform-tools" in "\n".join(out)
 
 
-def test_find_adb_prefers_folder_next_to_script(tmp_path, monkeypatch):
-    monkeypatch.undo()  # вернуть настоящий find_adb
+def test_find_adb_explicit_path(tmp_path):
     fake = tmp_path / "adb.exe"
     fake.write_text("")
-    assert tv.find_adb(str(fake)) == str(fake)
+    assert REAL_FIND_ADB(str(fake)) == str(fake)
+
+
+def test_sdk_candidates_use_android_home_and_localappdata(tmp_path):
+    env = {"ANDROID_HOME": str(tmp_path / "sdk"), "LOCALAPPDATA": str(tmp_path / "local")}
+    found = tv.sdk_adb_candidates(env)
+    assert any(c.startswith(str(tmp_path / "sdk")) and "platform-tools" in c for c in found)
+    assert any(c.startswith(str(tmp_path / "local" / "Android" / "Sdk")) for c in found)
+
+
+def test_find_adb_discovers_android_studio_sdk(tmp_path, monkeypatch):
+    sdk_adb = Path(tv.sdk_adb_candidates({"ANDROID_HOME": str(tmp_path)})[0])
+    sdk_adb.parent.mkdir(parents=True)
+    sdk_adb.write_text("")
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path))
+    monkeypatch.setattr(tv.shutil, "which", lambda _name: None)  # на PATH adb нет
+    assert REAL_FIND_ADB() == str(sdk_adb)
+
+
+def test_connect_runs_adb_connect_first_and_continues():
+    adb = FakeAdb()
+    original = adb.__call__
+
+    def with_connect(adb_path, args):
+        if args[:1] == ["connect"]:
+            adb.calls.append(args)
+            return 0, "connected to 192.168.1.5:41234\n"
+        return original(adb_path, args)
+
+    code, text, _ = run(["on", "--connect", "192.168.1.5:41234"], with_connect_adb(adb, with_connect))
+    assert code == 0
+    assert ["connect", "192.168.1.5:41234"] in adb.calls
+    assert adb.calls.index(["connect", "192.168.1.5:41234"]) < adb.calls.index(["devices"])
+
+
+def test_connect_failure_stops_before_changing_anything():
+    adb = FakeAdb()
+
+    def failing(adb_path, args):
+        adb.calls.append(args)
+        if args[:1] == ["connect"]:
+            return 0, "failed to connect to 192.168.1.5:41234\n"
+        return 1, "unexpected"
+
+    code, text, _ = run(["on", "--connect", "192.168.1.5:41234"], with_connect_adb(adb, failing))
+    assert code == 1
+    assert "Wi-Fi" in text
+    assert ["devices"] not in adb.calls
+
+
+def with_connect_adb(adb, fn):
+    """Обёртка: run() принимает объект с .calls, а поведение берём из fn."""
+    class Wrapper:
+        calls = adb.calls
+
+        def __call__(self, adb_path, args):
+            return fn(adb_path, args)
+
+    return Wrapper()

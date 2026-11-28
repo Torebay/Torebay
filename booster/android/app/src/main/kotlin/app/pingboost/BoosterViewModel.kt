@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import app.pingboost.core.ProbeResult
 import app.pingboost.core.PubgGames
 import app.pingboost.core.Readiness
+import app.pingboost.core.TabletView
 import app.pingboost.core.RollingProbeWindow
 import app.pingboost.core.ServerPicker
 import app.pingboost.core.UdpEchoClient
@@ -111,7 +112,7 @@ class BoosterViewModel(app: Application) : AndroidViewModel(app) {
 
     // region готовность к игре (FPS)
 
-    /** Снимает состояние телефона заново: частота экрана, нагрев, энергосбережение, память, «Не беспокоить». */
+    /** Снимает состояние телефона заново: частота экрана, нагрев, энергосбережение, память, сеть. */
     fun refreshGame() {
         val app = getApplication<Application>()
         val state = _ui.value
@@ -119,23 +120,16 @@ class BoosterViewModel(app: Application) : AndroidViewModel(app) {
             ?: state.installedGames.firstOrNull()
         val facts = DeviceReader.read(app, gameInstalled = target != null)
         val checks = Readiness.checks(facts)
+        val screen = DeviceReader.screenSize(app)
         _game.value = GameState(
             checks = checks,
             verdict = Readiness.verdict(checks),
             fpsCap = Readiness.fpsCap(facts.maxRefreshHz),
-            dndAccess = DeviceReader.dndAccessGranted(app),
-            dndOn = facts.dndOn,
             launchPackage = target?.packageName,
+            screen = screen,
+            // Команды считаем по родному размеру экрана, чтобы они были верны и при включённом 4:3.
+            tablet = screen?.let { TabletView.plan(it.physicalWidth, it.physicalHeight) },
         )
-    }
-
-    /** Возвращает false, если сначала нужно дать приложению доступ к «Не беспокоить» в настройках Android. */
-    fun toggleDnd(): Boolean {
-        val app = getApplication<Application>()
-        if (!DeviceReader.dndAccessGranted(app)) return false
-        DeviceReader.setDnd(app, !DeviceReader.isDndOn(app))
-        refreshGame()
-        return true
     }
 
     fun launchIntent(): Intent? {

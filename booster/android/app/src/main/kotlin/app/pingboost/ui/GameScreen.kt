@@ -19,10 +19,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,7 +37,8 @@ import app.pingboost.core.Verdict
 fun GameScreen(
     game: GameState,
     onPlay: () -> Unit,
-    onDnd: () -> Unit,
+    onCopy: (String) -> Unit,
+    onOpenDeveloper: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -47,7 +50,7 @@ fun GameScreen(
         Column(Modifier.fillMaxWidth()) {
             Text("Игра", fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Что мешает FPS на этом телефоне, и как настроить PUBG",
+                "Что мешает FPS и добавляет задержку на этом телефоне",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -56,7 +59,7 @@ fun GameScreen(
         VerdictCard(game, onPlay)
 
         AppCard {
-            Text("Проверка телефона", fontWeight = FontWeight.SemiBold)
+            Text("Проверка телефона и сети", fontWeight = FontWeight.SemiBold)
             Text(
                 "Данные снимаются с телефона прямо сейчас и обновляются сами.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -67,17 +70,9 @@ fun GameScreen(
                 if (i > 0) Spacer(Modifier.height(10.dp))
                 CheckRow(check)
             }
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onDnd, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    when {
-                        !game.dndAccess -> "Разрешить управление «Не беспокоить»"
-                        game.dndOn -> "Выключить «Не беспокоить»"
-                        else -> "Включить «Не беспокоить» на время игры"
-                    },
-                )
-            }
         }
+
+        TabletViewCard(game, onCopy, onOpenDeveloper)
 
         InfoCard(
             "Настройки FPS в PUBG Mobile",
@@ -92,14 +87,12 @@ fun GameScreen(
         )
 
         InfoCard(
-            "Прицел и чувствительность",
+            "Меньше задержки",
             listOf(
-                "Гироскоп: Настройки → Чувствительность → Гироскоп. Включи его при прицеливании: мелкие подруливания телефоном точнее, чем пальцем. Названия пунктов могут отличаться по версии игры.",
-                "Чувствительность строится «лесенкой»: чем больше кратность прицела, тем она ниже. Стартовая точка из типичных пресетов (проценты слайдера): без прицела ~100, красная точка ~50, 2× ~35, 3× ~28, 4× ~22, 6× ~15. Это не готовый ответ, а отправная точка.",
-                "Подстраивай по 3–5% за раз. Перелетаешь цель: снижай. Не успеваешь довернуть: повышай.",
-                "Проверяй в режиме «Тренировочная площадка»: 10 минут по мишеням на разной дистанции.",
-                "Не меняй настройки каждый день: на привыкание уходит 1–2 недели.",
-                "Перенести настройки между устройствами можно кодом чувствительности (если такая кнопка есть в твоей версии игры).",
+                "Wi-Fi 5 ГГц и сигнал ближе к роутеру дают заметно меньше скачков пинга, чем 2,4 ГГц и соседняя комната.",
+                "Выключи посторонний VPN и тяжёлые загрузки на других устройствах в сети на время матча.",
+                "Вкладка «Пинг» (если есть свои серверы) направляет трафик игры по лучшему маршруту.",
+                "Задержка касания зависит от телефона: включи в игровом режиме оболочки приоритет производительности и не играй при перегреве.",
             ),
         )
 
@@ -116,8 +109,8 @@ fun GameScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 "• Не поднимает FPS выше предела экрана и процессора. Его задают телефон и игра.\n" +
-                    "• Не «чистит память» кнопкой: на Android это почти не добавляет кадров, зато игра дольше грузится.\n" +
-                    "• Не наводит прицел и не помогает попадать в голову. Это чит, за него банят аккаунт навсегда.",
+                    "• Не «чистит память» кнопкой: на Android это почти не добавляет кадров.\n" +
+                    "• Не наводит прицел и не помогает попадать в голову: это чит, за него банят аккаунт навсегда.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -131,7 +124,7 @@ private fun VerdictCard(game: GameState, onPlay: () -> Unit) {
     val (title, color) = when (game.verdict) {
         Verdict.Ready -> "Телефон готов к игре" to Good
         Verdict.AlmostReady -> "Почти готово" to Warn
-        Verdict.Problems -> "Есть проблемы, которые срежут FPS" to Bad
+        Verdict.Problems -> "Есть проблемы, которые ухудшат игру" to Bad
     }
     AppCard {
         Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = color)
@@ -144,6 +137,82 @@ private fun VerdictCard(game: GameState, onPlay: () -> Unit) {
             Icon(Icons.Default.PlayArrow, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(if (game.launchPackage != null) "Запустить PUBG Mobile" else "PUBG Mobile не найден")
+        }
+    }
+}
+
+@Composable
+private fun TabletViewCard(game: GameState, onCopy: (String) -> Unit, onOpenDeveloper: () -> Unit) {
+    AppCard {
+        Text("iPad-вид: экран 4:3 на телефоне", fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "На планшете PUBG показывает формат 4:3: по вертикали видно больше, интерфейс крупнее. " +
+                "Телефон сам формат не меняет, это делается командой adb с ноутбука по USB. Ниже команды, посчитанные под твой экран.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(10.dp))
+
+        val screen = game.screen
+        val plan = game.tablet
+        when {
+            screen == null -> Text("Не удалось узнать размер экрана.", color = Warn)
+            plan == null -> Text(
+                "Экран ${screen.physicalWidth}×${screen.physicalHeight} уже не вытянутее 4:3, менять нечего.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> {
+                Text("Экран телефона: ${screen.physicalWidth}×${screen.physicalHeight}", fontWeight = FontWeight.Medium)
+                if (screen.overrideActive) {
+                    Text(
+                        "Сейчас включён размер ${screen.currentWidth}×${screen.currentHeight}. Чтобы вернуть, используй команду сброса.",
+                        color = Warn,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                CommandRow("Включить 4:3", plan.applyCommand, onCopy)
+                CommandRow("Вернуть как было", plan.resetCommand, onCopy)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        listOf(
+            "1. Нажми кнопку ниже и включи «Отладку по USB» (если нет меню, 7 раз нажми «Номер сборки» в «О телефоне»).",
+            "2. Подключи телефон кабелем к ноутбуку и разреши отладку.",
+            "3. На ноутбуке самое простое: python tablet_view.py on (скрипт сам найдёт adb из Android Studio). " +
+                "Или вставь команду выше в PowerShell из папки platform-tools (там перед adb ставь .\\ ).",
+            "4. Полностью закрой PUBG и запусти заново.",
+        ).forEach {
+            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(4.dp))
+        }
+        Text(
+            "Картинка станет меньше: по бокам или снизу появятся чёрные полосы. Если картинка растянута или тач странный, " +
+                "сразу верни как было. Это не функция игры; случаев бана за смену формата экрана я не знаю, но гарантий нет.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onOpenDeveloper, modifier = Modifier.fillMaxWidth()) {
+            Text("Открыть «Для разработчиков»")
+        }
+    }
+}
+
+@Composable
+private fun CommandRow(label: String, command: String, onCopy: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                command,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { onCopy(command) }) { Text("Копировать") }
         }
     }
 }
@@ -174,7 +243,7 @@ private fun CheckRow(check: DeviceCheck) {
 }
 
 @Composable
-private fun InfoCard(title: String, points: List<String>) {
+fun InfoCard(title: String, points: List<String>) {
     AppCard {
         Text(title, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))

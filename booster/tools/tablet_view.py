@@ -11,6 +11,7 @@ Android показывать экран телефона в формате 4:3. 
     python tablet_view.py off         вернуть как было
     python tablet_view.py status      что сейчас
     python tablet_view.py on --ratio 3:2     другой формат (3:2, 16:10, 4:3)
+    python tablet_view.py on --connect 192.168.1.5:41234   по Wi-Fi, без кабеля
 Без параметров покажет меню.
 """
 from __future__ import annotations
@@ -35,8 +36,11 @@ SETUP_HELP = """\
      нажми 7 раз подряд, появится «Режим разработчика».
   2. Настройки → Для разработчиков → включи «Отладка по USB».
   3. Подключи телефон кабелем к ноутбуку, на телефоне нажми «Разрешить отладку».
-  4. Нужна программа adb: скачай «SDK Platform-Tools for Windows» (developer.android.com/tools/releases/platform-tools),
-     распакуй и положи папку platform-tools рядом с этим скриптом."""
+  4. Нужна программа adb. Если стоит Android Studio, она уже есть (папка platform-tools внутри Android SDK),
+     скрипт найдёт её сам. Если не нашёл: Android Studio → Tools → SDK Manager → SDK Tools →
+     «Android SDK Platform-Tools», либо скачай «SDK Platform-Tools for Windows» и положи папку platform-tools
+     рядом со скриптом.
+  Без кабеля (Android 11+): Для разработчиков → «Отладка по Wi-Fi», затем запусти скрипт с --connect АДРЕС:ПОРТ."""
 
 
 def run_adb(adb: str, args: list[str]) -> tuple[int, str]:
@@ -47,12 +51,28 @@ def run_adb(adb: str, args: list[str]) -> tuple[int, str]:
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+def sdk_adb_candidates(environ=None) -> list[str]:
+    """Где Android Studio кладёт adb: переменные ANDROID_HOME/ANDROID_SDK_ROOT и стандартные папки SDK."""
+    env = os.environ if environ is None else environ
+    roots = [env[k] for k in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if env.get(k)]
+    if env.get("LOCALAPPDATA"):
+        roots.append(os.path.join(env["LOCALAPPDATA"], "Android", "Sdk"))
+    home = os.path.expanduser("~")
+    roots += [
+        os.path.join(home, "AppData", "Local", "Android", "Sdk"),  # Windows
+        os.path.join(home, "Library", "Android", "sdk"),  # macOS
+        os.path.join(home, "Android", "Sdk"),  # Linux
+    ]
+    exe = "adb.exe" if os.name == "nt" else "adb"
+    return [os.path.join(root, "platform-tools", exe) for root in roots]
+
+
 def find_adb(explicit: Optional[str] = None) -> Optional[str]:
     if explicit:
         return explicit if os.path.isfile(explicit) else shutil.which(explicit)
     here = os.path.dirname(os.path.abspath(__file__))
-    for rel in (("platform-tools", "adb.exe"), ("platform-tools", "adb"), ("adb.exe",), ("adb",)):
-        path = os.path.join(here, *rel)
+    local = [os.path.join(here, *rel) for rel in (("platform-tools", "adb.exe"), ("platform-tools", "adb"), ("adb.exe",), ("adb",))]
+    for path in local + sdk_adb_candidates():
         if os.path.isfile(path):
             return path
     return shutil.which("adb")
@@ -202,6 +222,7 @@ def main(
     parser.add_argument("--ratio", default="4:3", help="формат: 4:3 (по умолчанию), 3:2, 16:10")
     parser.add_argument("--serial", help="номер устройства, если подключено несколько")
     parser.add_argument("--adb", help="путь к adb, если он не лежит рядом")
+    parser.add_argument("--connect", metavar="АДРЕС:ПОРТ", help="подключиться по Wi-Fi (отладка по Wi-Fi), например 192.168.1.5:41234")
     args = parser.parse_args(argv)
 
     action = args.action or menu(out, read)
@@ -213,6 +234,14 @@ def main(
     if adb is None:
         out("Не нашёл программу adb.\n" + SETUP_HELP)
         return 1
+
+    if args.connect:
+        code, text = runner(adb, ["connect", args.connect])
+        out(text.strip())
+        lowered = text.lower()
+        if code != 0 or "failed" in lowered or "cannot" in lowered or "unable" in lowered:
+            out("Не удалось подключиться по Wi-Fi. Проверь адрес и порт на экране «Отладка по Wi-Fi» и что телефон и ноутбук в одной сети.")
+            return 1
 
     serial = pick_device(runner, adb, args.serial, out)
     if serial is None:

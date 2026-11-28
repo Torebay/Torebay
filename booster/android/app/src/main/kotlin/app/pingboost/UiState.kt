@@ -3,8 +3,10 @@ package app.pingboost
 import app.pingboost.core.Check
 import app.pingboost.core.GameVariant
 import app.pingboost.core.ProbeResult
+import app.pingboost.core.TabletView
 import app.pingboost.core.Verdict
 import app.pingboost.data.Server
+import app.pingboost.device.ScreenSize
 
 enum class Phase { Idle, Connecting, Connected, Disconnecting }
 
@@ -14,10 +16,12 @@ data class GameState(
     val verdict: Verdict = Verdict.AlmostReady,
     /** Сколько FPS в принципе может показать экран: 60/90/120/144. */
     val fpsCap: Int = 60,
-    val dndAccess: Boolean = false,
-    val dndOn: Boolean = false,
     /** Пакет игры для кнопки «Запустить» или null, если игры нет. */
     val launchPackage: String? = null,
+    /** Размер экрана для «планшетного вида» или null, если телефон его не отдаёт. */
+    val screen: ScreenSize? = null,
+    /** Команды 4:3 для этого экрана или null, если экран уже не вытянутее 4:3. */
+    val tablet: TabletView.Plan? = null,
 )
 
 data class UiState(

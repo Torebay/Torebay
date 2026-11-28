@@ -5,6 +5,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class ReadinessTest {
+    private val goodWifi = NetworkFacts(
+        type = ConnectionType.Wifi,
+        wifiFrequencyMhz = 5180,
+        wifiRssiDbm = -52,
+        otherVpnActive = false,
+    )
+
     private val good = DeviceFacts(
         maxRefreshHz = 120f,
         currentRefreshHz = 120f,
@@ -14,7 +21,7 @@ class ReadinessTest {
         charging = false,
         availRamMb = 3000,
         totalRamMb = 8000,
-        dndOn = true,
+        network = goodWifi,
         gameInstalled = true,
     )
 
@@ -92,14 +99,90 @@ class ReadinessTest {
     }
 
     @Test
-    fun `dnd off is warning, game missing is bad`() {
-        assertEquals(Level.Warn, Readiness.levelOf(good.copy(dndOn = false), "Не беспокоить"))
+    fun `game missing is bad`() {
         assertEquals(Level.Bad, Readiness.levelOf(good.copy(gameInstalled = false), "PUBG"))
     }
 
     @Test
     fun `verdict takes the worst level`() {
-        assertEquals(Verdict.AlmostReady, Readiness.verdict(Readiness.checks(good.copy(dndOn = false))))
-        assertEquals(Verdict.Problems, Readiness.verdict(Readiness.checks(good.copy(dndOn = false, powerSave = true))))
+        assertEquals(Verdict.AlmostReady, Readiness.verdict(Readiness.checks(good.copy(thermalStatus = 2))))
+        assertEquals(Verdict.Problems, Readiness.verdict(Readiness.checks(good.copy(thermalStatus = 2, powerSave = true))))
     }
+
+    // region сеть
+
+    private fun wifi(freq: Int?, rssi: Int?, vpn: Boolean = false) =
+        good.copy(network = NetworkFacts(ConnectionType.Wifi, freq, rssi, vpn))
+
+    private fun wifiCheck(f: DeviceFacts) = Readiness.checks(f).first { it.title.startsWith("Wi-Fi") }
+
+    @Test
+    fun `5 GHz with strong signal is fine`() {
+        val c = wifiCheck(wifi(5180, -50))
+        assertEquals(Level.Ok, c.level)
+        assertTrue(c.title.contains("5 ГГц") && c.title.contains("-50"))
+    }
+
+    @Test
+    fun `2_4 GHz wifi warns and suggests 5 GHz`() {
+        val c = wifiCheck(wifi(2437, -50))
+        assertEquals(Level.Warn, c.level)
+        assertTrue(c.title.contains("2,4 ГГц"))
+        assertTrue(c.detail.contains("5 ГГц"))
+    }
+
+    @Test
+    fun `6 GHz is recognised`() {
+        assertTrue(wifiCheck(wifi(6115, -55)).title.contains("6 ГГц"))
+    }
+
+    @Test
+    fun `wifi signal thresholds`() {
+        assertEquals(Level.Ok, wifiCheck(wifi(5180, -67)).level)
+        assertEquals(Level.Warn, wifiCheck(wifi(5180, -68)).level)
+        assertEquals(Level.Warn, wifiCheck(wifi(5180, -75)).level)
+        assertEquals(Level.Bad, wifiCheck(wifi(5180, -76)).level)
+    }
+
+    @Test
+    fun `weak signal on 2_4 GHz reports both problems at worst level`() {
+        val c = wifiCheck(wifi(2412, -80))
+        assertEquals(Level.Bad, c.level)
+        assertTrue(c.detail.contains("2,4 ГГц") && c.detail.contains("Сигнал слабый"))
+    }
+
+    @Test
+    fun `wifi without frequency or rssi still reports without crashing`() {
+        val c = wifiCheck(wifi(null, null))
+        assertEquals("Wi-Fi", c.title)
+        assertEquals(Level.Ok, c.level)
+    }
+
+    @Test
+    fun `no internet is bad`() {
+        val f = good.copy(network = NetworkFacts(ConnectionType.None, null, null, false))
+        assertEquals(Level.Bad, Readiness.levelOf(f, "Нет интернета"))
+    }
+
+    @Test
+    fun `cellular is informational not a warning`() {
+        val f = good.copy(network = NetworkFacts(ConnectionType.Cellular, null, null, false))
+        assertEquals(Level.Ok, Readiness.levelOf(f, "Мобильный"))
+    }
+
+    @Test
+    fun `other vpn is a warning even on good wifi`() {
+        val f = wifi(5180, -50, vpn = true)
+        assertEquals(Level.Warn, Readiness.levelOf(f, "VPN"))
+        assertEquals(Verdict.AlmostReady, Readiness.verdict(Readiness.checks(f)))
+    }
+
+    @Test
+    fun `unknown connection type adds no network row`() {
+        val f = good.copy(network = NetworkFacts(ConnectionType.Other, null, null, false))
+        val titles = Readiness.checks(f).map { it.title }
+        assertTrue(titles.none { it.startsWith("Wi-Fi") || it.contains("интернет") || it.contains("VPN") })
+    }
+
+    // endregion
 }
